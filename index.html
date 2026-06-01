@@ -1,0 +1,1068 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="theme-color" content="#030712">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>소리의 3요소 & 가청 주파수 시뮬레이션</title>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- React & ReactDOM -->
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+    <!-- Babel -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@300;400;500;700;900&display=swap" rel="stylesheet">
+
+    <style>
+        :root {
+            --neon-green: #39ff14;
+            --neon-blue: #00f3ff;
+            --dark-bg: #030712;
+            --panel-bg: rgba(17, 24, 39, 0.7);
+        }
+        body {
+            font-family: 'Noto Sans KR', sans-serif;
+            background-color: var(--dark-bg);
+            color: #ffffff;
+            overflow: hidden;
+            touch-action: none;
+        }
+        .glass-panel {
+            background: var(--panel-bg);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+        .neon-text-green {
+            color: var(--neon-green);
+            text-shadow: 0 0 5px rgba(57, 255, 20, 0.5), 0 0 10px rgba(57, 255, 20, 0.3);
+        }
+        .neon-text-blue {
+            color: var(--neon-blue);
+            text-shadow: 0 0 5px rgba(0, 243, 255, 0.5), 0 0 10px rgba(0, 243, 255, 0.3);
+        }
+        
+        /* Custom Range Slider */
+        input[type=range] {
+            -webkit-appearance: none;
+            width: 100%;
+            background: transparent;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 24px;
+            width: 24px;
+            border-radius: 50%;
+            background: var(--neon-green);
+            cursor: pointer;
+            margin-top: -10px;
+            box-shadow: 0 0 15px var(--neon-green);
+            transition: transform 0.1s;
+        }
+        input[type=range]::-webkit-slider-thumb:active {
+            transform: scale(1.2);
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: rgba(255, 255, 255, 0.2);
+            border-radius: 2px;
+        }
+        input[type=range]:focus {
+            outline: none;
+        }
+        .blue-slider::-webkit-slider-thumb {
+            background: var(--neon-blue) !important;
+            box-shadow: 0 0 15px var(--neon-blue) !important;
+        }
+
+        /* Animations */
+        @keyframes pulse-glow {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.8; transform: scale(1.05); }
+        }
+        .animate-pulse-glow {
+            animation: pulse-glow 3s infinite ease-in-out;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .animate-fade-in {
+            animation: fadeIn 0.4s ease-out forwards;
+        }
+        
+        .spinner {
+            border: 4px solid rgba(255,255,255,0.1);
+            width: 40px;
+            height: 40px;
+            border-radius: 50%;
+            border-left-color: var(--neon-blue);
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 3px; }
+    </style>
+</head>
+<body>
+    <div id="root" class="w-full h-screen"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef, useMemo } = React;
+
+        // ==========================================
+        // 1. 설정 및 데이터베이스 (Google Apps Script)
+        // ==========================================
+        const GOOGLE_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyuaRXqh7f9r9fZMfTZOZNUMA_JwMV8tLQjKMXagjJattJoTB_vTe9Z9_E3releTq7B/exec"; 
+
+        const QUIZ_POOL = [
+            { q: "사람의 일반적인 가청 주파수 대역은 20Hz ~ 20,000Hz 이다.", a: true, explain: "사람은 보통 20Hz에서 20kHz 사이의 소리를 들을 수 있습니다." },
+            { q: "주파수가 높을수록 소리의 높이는 낮아진다.", a: false, explain: "주파수가 높을수록 1초당 진동수가 많아져 소리의 높이는 '높아집니다'." },
+            { q: "진폭(Volume)이 커지면 소리의 크기도 커진다.", a: true, explain: "진폭은 파동의 최대 변위를 의미하며, 진폭이 클수록 소리의 크기가 큽니다." },
+            { q: "나이가 들수록 일반적으로 고음(높은 주파수)을 듣는 능력이 떨어진다.", a: true, explain: "노화가 진행되면서 달팽이관의 유모세포가 손상되어 고주파수 대역의 청력이 먼저 감소합니다." },
+            { q: "초음파는 사람의 가청 주파수 대역보다 낮은 주파수의 소리를 말한다.", a: false, explain: "초음파는 사람이 들을 수 있는 20,000Hz를 '초과'하는 매우 높은 주파수의 소리입니다." },
+            { q: "소리는 진공 상태에서도 전달될 수 있다.", a: false, explain: "소리는 역학적 파동으로, 공기, 물, 고체와 같은 '매질'이 있어야만 전달됩니다." },
+            { q: "강아지는 사람보다 더 높은 주파수의 소리를 들을 수 있다.", a: true, explain: "강아지는 약 40,000Hz 이상의 초음파 대역까지 들을 수 있습니다." },
+            { q: "파형(Waveform)이 달라져도 소리의 음색은 변하지 않는다.", a: false, explain: "파형(Sine, Square 등)이 달라지면 소리의 특징인 '음색'이 변합니다." },
+            { q: "주파수의 단위인 Hz(헤르츠)는 1초 동안 진동하는 횟수를 의미한다.", a: true, explain: "1Hz는 1초에 1번 진동한다는 의미입니다." },
+            { q: "박쥐가 초음파를 사용하는 이유는 어두운 곳에서 장애물이나 먹이를 찾기 위함이다.", a: true, explain: "박쥐는 초음파를 발사하고 반사되어 돌아오는 반향정위를 사용합니다." }
+        ];
+
+        // ==========================================
+        // 2. 물리/오디오 엔진 (Vanilla JS 코어 - React 외부 분리)
+        // ==========================================
+        class SoundEngine {
+            constructor() {
+                this.audioCtx = null;
+                this.oscillator = null;
+                this.gainNode = null;
+                this.analyser = null;
+                this.dataArray = null;
+                this.bufferLength = 0;
+                
+                this.isPlaying = false;
+                this.currentFreq = 440;
+                this.currentVol = 0.5;
+                this.currentType = 'sine';
+                
+                // 추가된 상태 (Freeze, Reference, Phase)
+                this.isFrozen = false;
+                this.showReference = true;
+                this.phase = 0;
+                
+                this.canvasCtx = null;
+                this.canvasWidth = 0;
+                this.canvasHeight = 0;
+                this.animationId = null;
+            }
+
+            init(canvas) {
+                if (!this.audioCtx) {
+                    const AudioContext = window.AudioContext || window.webkitAudioContext;
+                    this.audioCtx = new AudioContext();
+                    
+                    this.analyser = this.audioCtx.createAnalyser();
+                    this.analyser.fftSize = 2048;
+                    this.bufferLength = this.analyser.frequencyBinCount;
+                    this.dataArray = new Uint8Array(this.bufferLength);
+                }
+                
+                this.setCanvas(canvas);
+            }
+
+            setCanvas(canvas) {
+                if(canvas) {
+                    this.canvas = canvas;
+                    this.canvasCtx = canvas.getContext('2d', { alpha: false });
+                    this.resizeCanvas();
+                }
+            }
+
+            resizeCanvas() {
+                if(this.canvas && this.canvas.parentElement) {
+                    const dpr = window.devicePixelRatio || 1;
+                    const rect = this.canvas.parentElement.getBoundingClientRect();
+                    
+                    // CSS 픽셀을 명시적으로 고정하여 해상도 뭉개짐 방지
+                    this.canvas.style.width = `${rect.width}px`;
+                    this.canvas.style.height = `${rect.height}px`;
+                    
+                    // 캔버스 자체의 물리적 해상도를 기기 DPR에 맞게 증가
+                    this.canvas.width = rect.width * dpr;
+                    this.canvas.height = rect.height * dpr;
+                    
+                    // 컨텍스트 스케일링
+                    this.canvasCtx.scale(dpr, dpr);
+                    
+                    this.canvasWidth = rect.width;
+                    this.canvasHeight = rect.height;
+                }
+            }
+
+            startSound() {
+                if (!this.audioCtx) return;
+                if (this.audioCtx.state === 'suspended') {
+                    this.audioCtx.resume();
+                }
+
+                if (this.oscillator) {
+                    this.oscillator.stop();
+                    this.oscillator.disconnect();
+                }
+
+                this.oscillator = this.audioCtx.createOscillator();
+                this.gainNode = this.audioCtx.createGain();
+
+                this.oscillator.type = this.currentType;
+                this.oscillator.frequency.setValueAtTime(this.currentFreq, this.audioCtx.currentTime);
+                
+                this.gainNode.gain.setValueAtTime(0, this.audioCtx.currentTime);
+                this.gainNode.gain.linearRampToValueAtTime(this.currentVol, this.audioCtx.currentTime + 0.05);
+
+                this.oscillator.connect(this.gainNode);
+                this.gainNode.connect(this.analyser);
+                this.analyser.connect(this.audioCtx.destination);
+
+                this.oscillator.start();
+                this.isPlaying = true;
+
+                if (!this.animationId) {
+                    this.drawVisualizer();
+                }
+            }
+
+            stopSound() {
+                if (this.gainNode && this.isPlaying) {
+                    this.gainNode.gain.linearRampToValueAtTime(0, this.audioCtx.currentTime + 0.05);
+                    setTimeout(() => {
+                        if(this.oscillator) {
+                            try { this.oscillator.stop(); } catch(e){}
+                        }
+                        this.isPlaying = false;
+                    }, 50);
+                }
+            }
+
+            updateFrequency(freq) {
+                this.currentFreq = freq;
+                if (this.oscillator && this.isPlaying) {
+                    this.oscillator.frequency.setTargetAtTime(freq, this.audioCtx.currentTime, 0.05);
+                }
+            }
+
+            updateVolume(vol) {
+                this.currentVol = vol;
+                if (this.gainNode && this.isPlaying) {
+                    this.gainNode.gain.setTargetAtTime(vol, this.audioCtx.currentTime, 0.05);
+                }
+            }
+
+            updateType(type) {
+                this.currentType = type;
+                if (this.oscillator && this.isPlaying) {
+                    this.oscillator.type = type;
+                }
+            }
+
+            getWaveValue(type, t) {
+                switch(type) {
+                    case 'sine': return Math.sin(t);
+                    case 'square': return Math.sign(Math.sin(t));
+                    case 'sawtooth': return 2 * (t / (2 * Math.PI) - Math.floor(t / (2 * Math.PI) + 0.5));
+                    case 'triangle': return 1 - 4 * Math.abs(Math.round(t / (2 * Math.PI) - 0.25) - (t / (2 * Math.PI) - 0.25));
+                    default: return Math.sin(t);
+                }
+            }
+
+            // 오실로스코프 그리드 그리기 (안티앨리어싱 방지를 위해 정수 좌표 처리)
+            drawGrid() {
+                const ctx = this.canvasCtx;
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                
+                const cols = 10;
+                const rows = 8;
+                
+                // 세로선
+                for(let i = 0; i <= cols; i++) {
+                    let px = Math.round((this.canvasWidth / cols) * i);
+                    ctx.moveTo(px, 0);
+                    ctx.lineTo(px, this.canvasHeight);
+                }
+                
+                // 가로선
+                for(let i = 0; i <= rows; i++) {
+                    let py = Math.round((this.canvasHeight / rows) * i);
+                    ctx.moveTo(0, py);
+                    ctx.lineTo(this.canvasWidth, py);
+                }
+                ctx.stroke();
+
+                // 중앙 굵은 선 (X축)
+                const midY = Math.round(this.canvasHeight / 2);
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(0, midY);
+                ctx.lineTo(this.canvasWidth, midY);
+                ctx.stroke();
+
+                // 축 라벨 (해상도 저하 방지를 위한 폰트 설정)
+                ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+                ctx.font = 'bold 14px "Noto Sans KR", sans-serif';
+                
+                // X축 (시간)
+                ctx.textAlign = 'right';
+                ctx.textBaseline = 'bottom';
+                ctx.fillText('시간 (Time) ➔', this.canvasWidth - 16, midY - 8);
+                
+                // Y축 (진폭)
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'top';
+                ctx.fillText('진폭 (Amplitude)', 16, 16);
+            }
+
+            drawVisualizer = () => {
+                if (!this.canvasCtx || !this.analyser) {
+                    this.animationId = requestAnimationFrame(this.drawVisualizer);
+                    return;
+                }
+
+                this.animationId = requestAnimationFrame(this.drawVisualizer);
+
+                // 배경 초기화 (잔상 없이 깔끔한 교과서 모드)
+                this.canvasCtx.fillStyle = 'rgba(3, 7, 18, 1.0)'; 
+                this.canvasCtx.fillRect(0, 0, this.canvasWidth, this.canvasHeight);
+
+                // 그리드 그리기
+                this.drawGrid();
+
+                // 시간(위상) 업데이트
+                if (!this.isFrozen && this.isPlaying) {
+                    this.phase += (this.currentFreq / 440) * 0.1;
+                }
+
+                // --- 기준 파동 그리기 (회색 점선) ---
+                if (this.showReference) {
+                    this.canvasCtx.lineWidth = 2;
+                    this.canvasCtx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+                    this.canvasCtx.setLineDash([5, 5]); 
+                    this.canvasCtx.beginPath();
+                    
+                    const refCycles = 3; 
+                    const maxAmp = (this.canvasHeight / 2) * 0.8;
+
+                    for (let x = 0; x <= this.canvasWidth; x += 2) {
+                        const t = (x / this.canvasWidth) * Math.PI * 2 * refCycles;
+                        // 기준 파동 진폭은 50%
+                        const y = (this.canvasHeight / 2) - (this.getWaveValue('sine', t) * 0.5 * maxAmp);
+                        
+                        if (x === 0) this.canvasCtx.moveTo(x, y);
+                        else this.canvasCtx.lineTo(x, y);
+                    }
+                    this.canvasCtx.stroke();
+                    this.canvasCtx.setLineDash([]); 
+                }
+
+                // --- 현재 설정된 파동 그리기 (수학적 모델링) ---
+                this.canvasCtx.lineWidth = 4;
+                this.canvasCtx.strokeStyle = this.isPlaying ? '#39ff14' : '#4b5563'; 
+                this.canvasCtx.shadowBlur = this.isPlaying ? 15 : 0;
+                this.canvasCtx.shadowColor = this.isPlaying ? '#39ff14' : 'transparent';
+
+                this.canvasCtx.beginPath();
+
+                let currentCycles = (this.currentFreq / 440) * 3;
+                if (currentCycles > 40) currentCycles = 40; 
+                
+                const maxAmp = (this.canvasHeight / 2) * 0.8;
+                const visualAmp = this.currentVol * maxAmp;
+                
+                for (let x = 0; x <= this.canvasWidth; x += 2) {
+                    const t = (x / this.canvasWidth) * Math.PI * 2 * currentCycles - this.phase;
+                    const amp = this.isPlaying ? visualAmp : 0; 
+                    const y = (this.canvasHeight / 2) - (this.getWaveValue(this.currentType, t) * amp);
+
+                    if (x === 0) this.canvasCtx.moveTo(x, y);
+                    else this.canvasCtx.lineTo(x, y);
+                }
+
+                this.canvasCtx.stroke();
+                this.canvasCtx.shadowBlur = 0;
+            }
+
+            cleanup() {
+                if(this.animationId) cancelAnimationFrame(this.animationId);
+                this.stopSound();
+                if (this.audioCtx && this.audioCtx.state !== 'closed') {
+                    this.audioCtx.close();
+                }
+            }
+        }
+
+        const engine = new SoundEngine();
+
+        // ==========================================
+        // 3. 공통 UI 컴포넌트
+        // ==========================================
+        const Icons = {
+            Play: () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>,
+            Square: () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect></svg>,
+            Settings: () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>,
+            Check: () => <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="#39ff14" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>,
+            X: () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>,
+            Maximize: () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"></path></svg>,
+            Minimize: () => <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3m0 18v-3a2 2 0 0 1 2-2h3M3 16h3a2 2 0 0 1 2 2v3"></path></svg>,
+            Pause: () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>,
+            Eye: () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>,
+            EyeOff: () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>,
+            WaveSine: () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M2 12 Q 7 2 12 12 T 22 12" /></svg>,
+            WaveSquare: () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M2 12 L2 4 L12 4 L12 20 L22 20 L22 12" /></svg>,
+            WaveTriangle: () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M2 12 L7 4 L17 20 L22 12" /></svg>,
+            WaveSawtooth: () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M2 12 L12 4 L12 20 L22 12" /></svg>,
+        };
+
+        const CustomModal = ({ isOpen, title, message, onClose }) => {
+            if (!isOpen) return null;
+            return (
+                <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in">
+                    <div className="glass-panel w-full max-w-sm p-6 rounded-2xl shadow-2xl border border-gray-700 flex flex-col items-center text-center">
+                        <div className="w-12 h-12 rounded-full bg-red-500/20 flex items-center justify-center mb-4 text-red-400">
+                            <Icons.Settings /> 
+                        </div>
+                        <h3 className="text-xl font-bold mb-2">{title}</h3>
+                        <p className="text-gray-300 mb-6">{message}</p>
+                        <button onClick={onClose} className="w-full py-3 bg-gray-700 hover:bg-gray-600 rounded-xl font-bold transition-colors active:scale-95">확인</button>
+                    </div>
+                </div>
+            );
+        };
+
+        const AdminModal = ({ isOpen, onClose }) => {
+            if (!isOpen) return null;
+            const scriptCode = `function doPost(e) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+  var data = JSON.parse(e.postData.contents);
+  sheet.appendRow([
+    data.timestamp,
+    data.studentId,
+    data.studentName,
+    data.minFreq,
+    data.maxFreq,
+    data.quizScore,
+    data.insight
+  ]);
+  return ContentService.createTextOutput(JSON.stringify({"result":"success"})).setMimeType(ContentService.MimeType.JSON);
+}`;
+            return (
+                <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in">
+                    <div className="glass-panel w-full max-w-2xl max-h-[90vh] overflow-y-auto p-6 md:p-8 rounded-2xl shadow-2xl relative">
+                        <button onClick={onClose} className="absolute top-4 right-4 p-2 text-gray-400 hover:text-white rounded-full bg-gray-800 transition-colors">
+                            <Icons.X />
+                        </button>
+                        <h2 className="text-2xl font-bold mb-2 text-white flex items-center gap-2"><Icons.Settings/> 교사/관리자 DB 연동 가이드</h2>
+                        <p className="text-gray-400 mb-6 text-sm">Google Apps Script를 통해 학생들의 데이터를 구글 시트로 수집하는 방법입니다.</p>
+                        
+                        <div className="space-y-6 text-sm text-gray-300">
+                            <div className="bg-gray-900/50 p-4 rounded-xl border border-gray-700">
+                                <h3 className="text-lg font-bold text-white mb-2">1. 구글 시트 준비</h3>
+                                <p>새 구글 시트를 생성하고 1행(헤더)에 다음 열을 입력합니다:<br/>
+                                <span className="text-neon-green">timestamp, 학번, 이름, 최소주파수(Hz), 최대주파수(Hz), 퀴즈점수, 알게된점</span></p>
+                            </div>
+                            
+                            <div className="bg-gray-900/50 p-4 rounded-xl border border-gray-700">
+                                <h3 className="text-lg font-bold text-white mb-2">2. Apps Script 코드 작성</h3>
+                                <p className="mb-2">확장 프로그램 > Apps Script 메뉴로 이동하여 아래 코드를 붙여넣습니다.</p>
+                                <div className="bg-black p-3 rounded-lg relative overflow-x-auto text-xs text-green-400 font-mono">
+                                    <pre>{scriptCode}</pre>
+                                </div>
+                            </div>
+                            
+                            <div className="bg-gray-900/50 p-4 rounded-xl border border-gray-700">
+                                <h3 className="text-lg font-bold text-white mb-2">3. 웹 앱으로 배포</h3>
+                                <p>우측 상단 <b>[배포] > [새 배포]</b>를 클릭합니다.<br/>
+                                - 유형: <b>웹 앱</b><br/>
+                                - 액세스 권한: <b>모든 사용자(Anyone)</b><br/>
+                                배포 후 생성된 '웹 앱 URL'을 복사하여 HTML 코드 상단의 <code className="bg-gray-800 px-1 rounded">GOOGLE_SCRIPT_URL</code>에 붙여넣습니다.</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // ==========================================
+        // 4. 메인 뷰 컴포넌트
+        // ==========================================
+        
+        // --- Step 1: Intro View ---
+        const IntroView = ({ setView }) => {
+            return (
+                <div className="h-full flex flex-col items-center justify-center p-6 text-center animate-fade-in relative">
+                    <div className="w-32 h-32 md:w-48 md:h-48 mb-8 animate-pulse-glow">
+                        <svg viewBox="0 0 100 100" className="w-full h-full drop-shadow-[0_0_15px_rgba(57,255,20,0.5)]">
+                            <circle cx="50" cy="50" r="45" fill="none" stroke="var(--neon-blue)" strokeWidth="2" opacity="0.3"/>
+                            <circle cx="50" cy="50" r="30" fill="none" stroke="var(--neon-green)" strokeWidth="3" opacity="0.6"/>
+                            <path d="M10 50 Q 25 10, 40 50 T 70 50 T 100 50" fill="none" stroke="#fff" strokeWidth="4" strokeLinecap="round"/>
+                        </svg>
+                    </div>
+                    
+                    <h1 className="text-4xl md:text-5xl lg:text-6xl font-black mb-4 tracking-tight">
+                        소리의 3요소 &<br/><span className="neon-text-green">가청 주파수</span> 탐험
+                    </h1>
+                    <p className="text-gray-400 mb-8 max-w-md md:text-lg leading-relaxed">
+                        소리의 크기, 높낮이, 음색을 조절해보며 파동의 변화를 오실로스코프로 관찰하세요!
+                    </p>
+                    
+                    <div className="bg-red-900/30 border border-red-500/50 rounded-xl p-4 mb-8 max-w-sm text-sm text-red-200">
+                        ⚠️ <b>주의사항:</b> 고주파수(높은 소리)는 청력에 자극을 줄 수 있으므로 볼륨을 낮추고 시작하세요.
+                    </div>
+
+                    <button 
+                        onClick={() => {
+                            engine.init();
+                            setView('simulation');
+                        }}
+                        className="px-8 py-4 bg-gradient-to-r from-[var(--neon-green)] to-[var(--neon-blue)] text-gray-950 font-bold text-xl rounded-full shadow-[0_0_20px_rgba(57,255,20,0.4)] hover:shadow-[0_0_30px_rgba(0,243,255,0.6)] transform hover:-translate-y-1 transition-all active:scale-95 flex items-center gap-2"
+                    >
+                        <Icons.Play /> 가상실험 시작
+                    </button>
+                    
+                    <div className="absolute bottom-6 text-gray-600 text-sm font-medium">Created by Yang DH</div>
+                </div>
+            );
+        };
+
+        // --- Step 2: Simulation View ---
+        const SimulationView = ({ setView, sessionData, setSessionData }) => {
+            const canvasRef = useRef(null);
+            const containerRef = useRef(null);
+            const [freqSlider, setFreqSlider] = useState(500); 
+            const [volume, setVolume] = useState(0.2); 
+            const [waveType, setWaveType] = useState('sine');
+            const [isPlaying, setIsPlaying] = useState(false);
+            const [actualFreq, setActualFreq] = useState(440);
+            const [isFullScreen, setIsFullScreen] = useState(false);
+            const [isFrozen, setIsFrozen] = useState(false);
+            const [showReference, setShowReference] = useState(true);
+
+            const getFreqFromSlider = (val) => {
+                const minF = 20;
+                const maxF = 20000;
+                const freq = minF * Math.pow((maxF / minF), (val / 1000));
+                return Math.round(freq);
+            };
+
+            const getSliderFromFreq = (freq) => {
+                const minF = 20;
+                const maxF = 20000;
+                const val = 1000 * Math.log(freq / minF) / Math.log(maxF / minF);
+                return Math.round(val);
+            };
+
+            useEffect(() => {
+                engine.init(canvasRef.current);
+                const handleResize = () => engine.resizeCanvas();
+                window.addEventListener('resize', handleResize);
+                
+                const initSlider = getSliderFromFreq(440);
+                setFreqSlider(initSlider);
+                setActualFreq(440);
+
+                const handleFullScreenChange = () => {
+                    setIsFullScreen(!!document.fullscreenElement);
+                    setTimeout(handleResize, 100);
+                };
+                document.addEventListener('fullscreenchange', handleFullScreenChange);
+
+                return () => {
+                    window.removeEventListener('resize', handleResize);
+                    document.removeEventListener('fullscreenchange', handleFullScreenChange);
+                    engine.stopSound();
+                };
+            }, []);
+
+            useEffect(() => {
+                const f = getFreqFromSlider(freqSlider);
+                setActualFreq(f);
+                engine.updateFrequency(f);
+                
+                if (isPlaying) {
+                    setSessionData(prev => ({
+                        ...prev,
+                        minFreq: Math.min(prev.minFreq, f),
+                        maxFreq: Math.max(prev.maxFreq, f)
+                    }));
+                }
+            }, [freqSlider, isPlaying]);
+
+            useEffect(() => { engine.updateVolume(volume); }, [volume]);
+            useEffect(() => { engine.updateType(waveType); }, [waveType]);
+            useEffect(() => { engine.isFrozen = isFrozen; }, [isFrozen]);
+            useEffect(() => { engine.showReference = showReference; }, [showReference]);
+
+            // CSS 전체화면 모드에서 ESC 키를 누르면 원래대로 돌아가도록 처리
+            useEffect(() => {
+                const handleKeyDown = (e) => {
+                    if (e.key === 'Escape' && isFullScreen && !document.fullscreenElement) {
+                        setIsFullScreen(false);
+                        setTimeout(() => engine.resizeCanvas(), 100);
+                    }
+                };
+                window.addEventListener('keydown', handleKeyDown);
+                return () => window.removeEventListener('keydown', handleKeyDown);
+            }, [isFullScreen]);
+
+            const togglePlay = () => {
+                if (isPlaying) {
+                    engine.stopSound();
+                    setIsPlaying(false);
+                } else {
+                    engine.startSound();
+                    setIsPlaying(true);
+                }
+            };
+
+            const toggleFullScreen = () => {
+                if (!document.fullscreenElement && !isFullScreen) {
+                    if (containerRef.current.requestFullscreen) {
+                        containerRef.current.requestFullscreen().catch(err => {
+                            console.log(`Native fullscreen blocked: ${err.message}. Using CSS fallback.`);
+                            // 권한 문제로 차단된 경우 CSS 기반 전체화면으로 대체
+                            setIsFullScreen(true);
+                            setTimeout(() => engine.resizeCanvas(), 100);
+                        });
+                    } else {
+                        setIsFullScreen(true);
+                        setTimeout(() => engine.resizeCanvas(), 100);
+                    }
+                } else {
+                    if (document.fullscreenElement) {
+                        document.exitFullscreen();
+                    } else {
+                        // CSS 전체화면 해제
+                        setIsFullScreen(false);
+                        setTimeout(() => engine.resizeCanvas(), 100);
+                    }
+                }
+            };
+
+            const setPreset = (targetFreq) => {
+                const val = getSliderFromFreq(targetFreq);
+                setFreqSlider(val);
+                if(!isPlaying) togglePlay();
+            };
+
+            return (
+                <div ref={containerRef} className={`flex flex-col md:flex-row animate-fade-in bg-[var(--dark-bg)] ${isFullScreen && !document.fullscreenElement ? 'fixed inset-0 z-[100] w-screen h-screen' : 'h-full w-full'}`}>
+                    {/* Left/Top Panel: Controls */}
+                    <div className={`${isFullScreen ? 'hidden' : 'flex'} w-full md:w-96 glass-panel flex-col h-1/2 md:h-full p-6 overflow-y-auto border-b md:border-b-0 md:border-r border-gray-800 z-10`}>
+                        <div className="flex justify-between items-center mb-6">
+                            <h2 className="text-xl font-bold flex items-center gap-2">
+                                <span className="w-3 h-3 rounded-full bg-red-500 animate-pulse"></span> 
+                                소리의 3요소 조절
+                            </h2>
+                        </div>
+
+                        {/* Frequency Control */}
+                        <div className="mb-6 bg-gray-900/50 p-4 rounded-xl border border-gray-700">
+                            <div className="flex justify-between items-end mb-2">
+                                <label className="text-gray-400 font-bold text-sm">소리의 높낮이 (진동수)</label>
+                                <div className="text-3xl font-black neon-text-green tabular-nums tracking-tighter">
+                                    {actualFreq.toLocaleString()} <span className="text-lg text-green-500/70">Hz</span>
+                                </div>
+                            </div>
+                            <input 
+                                type="range" min="0" max="1000" 
+                                value={freqSlider} 
+                                onChange={(e) => setFreqSlider(e.target.value)}
+                                className="mb-2"
+                            />
+                            <div className="flex justify-between text-[10px] text-gray-500 font-mono">
+                                <span>20Hz (낮음)</span>
+                                <span>20kHz (높음)</span>
+                            </div>
+                            
+                            <div className="grid grid-cols-2 gap-2 mt-4">
+                                <button onClick={() => setPreset(150)} className="text-xs py-2 bg-gray-800 hover:bg-gray-700 rounded-lg text-gray-300">사람 목소리 (150Hz)</button>
+                                <button onClick={() => setPreset(440)} className="text-xs py-2 bg-gray-800 hover:bg-gray-700 rounded-lg text-gray-300">표준음 A4 (440Hz)</button>
+                                <button onClick={() => setPreset(15000)} className="text-xs py-2 bg-gray-800 hover:bg-gray-700 rounded-lg text-gray-300">모기 소리 (15kHz)</button>
+                                <button onClick={() => setPreset(20000)} className="text-xs py-2 bg-gray-800 hover:bg-gray-700 rounded-lg text-gray-300">가청 한계 (20kHz)</button>
+                            </div>
+                        </div>
+
+                        {/* Volume Control */}
+                        <div className="mb-6">
+                            <div className="flex justify-between items-end mb-2">
+                                <label className="text-gray-400 font-bold text-sm">소리의 세기 (진폭)</label>
+                                <div className="text-lg font-bold text-gray-200">{Math.round(volume * 100)}%</div>
+                            </div>
+                            <div className="flex items-center gap-3">
+                                <button onClick={() => setVolume(0.1)} className="text-xs px-3 py-1 bg-gray-800 rounded whitespace-nowrap">작게</button>
+                                <input 
+                                    type="range" min="0" max="1" step="0.01" 
+                                    value={volume} 
+                                    onChange={(e) => setVolume(parseFloat(e.target.value))}
+                                    className="blue-slider flex-1"
+                                />
+                                <button onClick={() => setVolume(0.8)} className="text-xs px-3 py-1 bg-gray-800 rounded whitespace-nowrap">크게</button>
+                            </div>
+                        </div>
+
+                        {/* Wave Type */}
+                        <div className="mb-8">
+                            <label className="text-gray-400 font-bold text-sm block mb-3">소리의 음색 (파형)</label>
+                            <div className="grid grid-cols-4 gap-2 bg-gray-900 p-1 rounded-xl">
+                                {[
+                                    { id: 'sine', icon: <Icons.WaveSine/>, label: '정현파' },
+                                    { id: 'square', icon: <Icons.WaveSquare/>, label: '방형파' },
+                                    { id: 'sawtooth', icon: <Icons.WaveSawtooth/>, label: '톱니파' },
+                                    { id: 'triangle', icon: <Icons.WaveTriangle/>, label: '삼각파' }
+                                ].map(t => (
+                                    <button 
+                                        key={t.id}
+                                        onClick={() => setWaveType(t.id)}
+                                        className={`flex flex-col items-center py-2 rounded-lg transition-colors ${waveType === t.id ? 'bg-gray-700 text-white shadow-inner' : 'text-gray-500 hover:text-gray-300 hover:bg-gray-800'}`}
+                                        title={t.label}
+                                    >
+                                        {t.icon}
+                                        <span className="text-[10px] mt-1">{t.label}</span>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div className="mt-auto flex flex-col gap-3">
+                            <button 
+                                onClick={togglePlay}
+                                className={`w-full py-4 rounded-xl font-bold text-lg flex items-center justify-center gap-2 transition-all active:scale-95 ${isPlaying ? 'bg-red-500/20 text-red-400 border border-red-500/50 hover:bg-red-500/30' : 'bg-gradient-to-r from-[var(--neon-green)] to-[var(--neon-blue)] text-gray-900 shadow-[0_0_15px_rgba(57,255,20,0.3)]'}`}
+                            >
+                                {isPlaying ? <><Icons.Square /> 소리 중지</> : <><Icons.Play /> 소리 발생</>}
+                            </button>
+                            <button 
+                                onClick={() => {
+                                    engine.stopSound();
+                                    setView('report');
+                                }}
+                                className="w-full py-3 bg-gray-800 hover:bg-gray-700 text-white rounded-xl font-bold transition-colors border border-gray-700"
+                            >
+                                실험 마치고 보고서 작성
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* Right/Bottom Panel: Visualizer Canvas */}
+                    <div className="flex-1 h-1/2 md:h-full relative bg-black overflow-hidden flex flex-col group">
+                        <canvas ref={canvasRef} className="w-full h-full block cursor-crosshair"></canvas>
+                        
+                        {/* Overlay Data */}
+                        <div className="absolute top-4 left-4 pointer-events-none">
+                            <div className="text-gray-400 font-bold bg-black/50 px-2 py-1 rounded inline-block">OSCILLOSCOPE</div>
+                        </div>
+
+                        <div className="absolute top-4 right-16 flex gap-2 z-50">
+                            <button 
+                                onClick={() => setShowReference(!showReference)}
+                                className={`p-2 rounded-lg transition-colors backdrop-blur flex items-center gap-2 text-sm font-bold border ${showReference ? 'bg-blue-600/80 text-white border-blue-500' : 'bg-gray-800/80 text-gray-400 border-gray-700 hover:bg-gray-700'}`}
+                                title="기준 파동 (440Hz, 50%) 겹쳐보기"
+                            >
+                                {showReference ? <Icons.Eye /> : <Icons.EyeOff />}
+                                <span className="hidden sm:inline">기준파동 비교</span>
+                            </button>
+                            <button 
+                                onClick={() => setIsFrozen(!isFrozen)}
+                                className={`p-2 rounded-lg transition-colors backdrop-blur flex items-center gap-2 text-sm font-bold border ${isFrozen ? 'bg-red-600/80 text-white border-red-500 animate-pulse' : 'bg-gray-800/80 text-gray-400 border-gray-700 hover:bg-gray-700'}`}
+                                title="파동 움직임 정지"
+                            >
+                                {isFrozen ? <Icons.Play /> : <Icons.Pause />}
+                                <span className="hidden sm:inline">{isFrozen ? '재생' : '정지'}</span>
+                            </button>
+                        </div>
+
+                        <button 
+                            onClick={toggleFullScreen}
+                            className="absolute top-4 right-4 p-2 bg-gray-800/80 hover:bg-gray-700 text-white rounded-lg transition-colors opacity-50 group-hover:opacity-100 z-50 backdrop-blur"
+                            title={isFullScreen ? "전체화면 종료" : "전체화면 보기"}
+                        >
+                            {isFullScreen ? <Icons.Minimize /> : <Icons.Maximize />}
+                        </button>
+
+                        <div className="absolute top-16 right-4 flex flex-col items-end pointer-events-none">
+                            <div className={`text-2xl font-mono font-bold ${isPlaying ? 'neon-text-green' : 'text-gray-700'}`}>
+                                {isPlaying ? 'ACTIVE' : 'STANDBY'}
+                            </div>
+                        </div>
+                        
+                        {/* Session Data (Only show when not in fullscreen or on hover) */}
+                        <div className={`absolute bottom-6 left-6 pointer-events-none flex gap-4 transition-opacity ${isFullScreen ? 'opacity-0 group-hover:opacity-100' : 'opacity-100'}`}>
+                            <div className="glass-panel px-4 py-2 rounded-lg">
+                                <div className="text-xs text-gray-400">탐색한 최저 주파수</div>
+                                <div className="text-lg font-bold text-white">{sessionData.minFreq === 99999 ? '-' : sessionData.minFreq} Hz</div>
+                            </div>
+                            <div className="glass-panel px-4 py-2 rounded-lg">
+                                <div className="text-xs text-gray-400">탐색한 최고 주파수</div>
+                                <div className="text-lg font-bold text-white">{sessionData.maxFreq === 0 ? '-' : sessionData.maxFreq} Hz</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // --- Step 3: Report & Quiz View ---
+        const ReportView = ({ setView, sessionData, setSessionData, submitData, isSubmitting }) => {
+            const [studentId, setStudentId] = useState('');
+            const [studentName, setStudentName] = useState('');
+            const [insight, setInsight] = useState('');
+            
+            const [quizzes, setQuizzes] = useState([]);
+            const [quizAnswers, setQuizAnswers] = useState([null, null, null]);
+            const [quizResults, setQuizResults] = useState([null, null, null]);
+            
+            const [alert, setAlert] = useState({ isOpen: false, title: '', message: '' });
+
+            useEffect(() => {
+                const shuffled = [...QUIZ_POOL].sort(() => 0.5 - Math.random());
+                setQuizzes(shuffled.slice(0, 3));
+            }, []);
+
+            const handleQuizAnswer = (index, answer) => {
+                if (quizAnswers[index] !== null) return; 
+                
+                const isCorrect = quizzes[index].a === answer;
+                const newAnswers = [...quizAnswers];
+                newAnswers[index] = answer;
+                setQuizAnswers(newAnswers);
+
+                const newResults = [...quizResults];
+                newResults[index] = isCorrect;
+                setQuizResults(newResults);
+                
+                if(isCorrect) {
+                    setSessionData(prev => ({...prev, quizScore: prev.quizScore + 33.3})); 
+                }
+            };
+
+            const handleSubmit = () => {
+                if (!studentId || !studentName || !insight) {
+                    setAlert({ isOpen: true, title: '입력 오류', message: '학번, 이름, 알게 된 점을 모두 입력해주세요.' });
+                    return;
+                }
+                if (quizAnswers.includes(null)) {
+                    setAlert({ isOpen: true, title: '퀴즈 미완료', message: '3개의 OX 퀴즈를 모두 풀어주세요.' });
+                    return;
+                }
+                submitData({ studentId, studentName, insight });
+            };
+
+            return (
+                <div className="h-full w-full overflow-y-auto p-4 md:p-8 animate-fade-in flex justify-center">
+                    <div className="w-full max-w-4xl flex flex-col gap-6">
+                        <h2 className="text-3xl font-black mb-2 flex items-center gap-3">
+                            <span className="text-2xl">📝</span> 실험 보고서 및 확인 퀴즈
+                        </h2>
+                        
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+                            <div className="md:col-span-1 space-y-6">
+                                <div className="glass-panel p-6 rounded-2xl border border-gray-700">
+                                    <h3 className="text-lg font-bold text-[var(--neon-blue)] mb-4">내 실험 기록</h3>
+                                    <div className="flex justify-between items-center bg-gray-900 p-3 rounded-lg mb-2">
+                                        <span className="text-gray-400 text-sm">최저 주파수</span>
+                                        <span className="font-bold">{sessionData.minFreq === 99999 ? '기록없음' : `${sessionData.minFreq} Hz`}</span>
+                                    </div>
+                                    <div className="flex justify-between items-center bg-gray-900 p-3 rounded-lg mb-6">
+                                        <span className="text-gray-400 text-sm">최고 주파수</span>
+                                        <span className="font-bold">{sessionData.maxFreq === 0 ? '기록없음' : `${sessionData.maxFreq} Hz`}</span>
+                                    </div>
+
+                                    <div className="space-y-4">
+                                        <div>
+                                            <label className="block text-sm text-gray-400 mb-1">학번</label>
+                                            <input type="text" value={studentId} onChange={e=>setStudentId(e.target.value)} placeholder="예: 10101" className="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-[var(--neon-green)] transition-colors"/>
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm text-gray-400 mb-1">이름</label>
+                                            <input type="text" value={studentName} onChange={e=>setStudentName(e.target.value)} placeholder="홍길동" className="w-full bg-gray-900 border border-gray-700 rounded-lg px-4 py-3 text-white focus:outline-none focus:border-[var(--neon-green)] transition-colors"/>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div className="md:col-span-2 space-y-6">
+                                <div className="glass-panel p-6 rounded-2xl border border-gray-700">
+                                    <h3 className="text-lg font-bold text-[var(--neon-green)] mb-4">개념 확인 OX 퀴즈</h3>
+                                    <div className="space-y-4">
+                                        {quizzes.map((q, idx) => (
+                                            <div key={idx} className={`p-4 rounded-xl border ${quizAnswers[idx] !== null ? (quizResults[idx] ? 'bg-green-900/20 border-green-700/50' : 'bg-red-900/20 border-red-700/50') : 'bg-gray-900 border-gray-800'}`}>
+                                                <p className="font-medium mb-3"><span className="text-gray-500 mr-2">Q{idx+1}.</span> {q.q}</p>
+                                                {quizAnswers[idx] === null ? (
+                                                    <div className="flex gap-2">
+                                                        <button onClick={()=>handleQuizAnswer(idx, true)} className="flex-1 py-2 bg-gray-800 hover:bg-gray-700 rounded-lg font-bold text-blue-400">O (맞음)</button>
+                                                        <button onClick={()=>handleQuizAnswer(idx, false)} className="flex-1 py-2 bg-gray-800 hover:bg-gray-700 rounded-lg font-bold text-red-400">X (틀림)</button>
+                                                    </div>
+                                                ) : (
+                                                    <div className="text-sm">
+                                                        <span className={`font-bold mr-2 ${quizResults[idx] ? 'text-green-400' : 'text-red-400'}`}>
+                                                            {quizResults[idx] ? '정답입니다!' : '오답입니다.'}
+                                                        </span>
+                                                        <span className="text-gray-300">{q.explain}</span>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                <div className="glass-panel p-6 rounded-2xl border border-gray-700">
+                                    <h3 className="text-lg font-bold text-white mb-2">실험을 통해 알게 된 점</h3>
+                                    <textarea 
+                                        value={insight} 
+                                        onChange={e=>setInsight(e.target.value)}
+                                        placeholder="소리의 세기(진폭), 높낮이(진동수), 음색(파형)을 조작해보고 알게 된 사실이나 느낀 점을 적어주세요."
+                                        className="w-full h-32 bg-gray-900 border border-gray-700 rounded-lg p-4 text-white resize-none focus:outline-none focus:border-[var(--neon-green)] transition-colors"
+                                    ></textarea>
+                                </div>
+
+                                <button 
+                                    onClick={handleSubmit}
+                                    disabled={isSubmitting}
+                                    className="w-full py-4 bg-white text-black font-black text-lg rounded-xl hover:bg-gray-200 transition-all active:scale-95 disabled:opacity-50 flex justify-center items-center gap-2"
+                                >
+                                    {isSubmitting ? <><div className="spinner w-5 h-5 border-2"></div> 제출 중...</> : '결과 제출하기'}
+                                </button>
+                            </div>
+                        </div>
+                        
+                        <div className="text-center text-gray-600 text-sm font-medium mt-8 pb-8">Created by Yang DH</div>
+                    </div>
+                    
+                    <CustomModal isOpen={alert.isOpen} title={alert.title} message={alert.message} onClose={() => setAlert({...alert, isOpen: false})} />
+                </div>
+            );
+        };
+
+        // --- Step 4: Done View ---
+        const DoneView = ({ setView }) => {
+            return (
+                <div className="h-full flex flex-col items-center justify-center p-6 text-center animate-fade-in">
+                    <div className="mb-6 animate-pulse-glow">
+                        <Icons.Check />
+                    </div>
+                    <h2 className="text-3xl font-black mb-4">제출이 완료되었습니다!</h2>
+                    <p className="text-gray-400 mb-8">성공적으로 실험 데이터와 보고서가 서버로 전송되었습니다.</p>
+                    
+                    <button 
+                        onClick={() => window.location.reload()}
+                        className="px-8 py-3 bg-gray-800 hover:bg-gray-700 text-white font-bold rounded-xl transition-colors border border-gray-700"
+                    >
+                        처음으로 돌아가기
+                    </button>
+                    <div className="absolute bottom-6 text-gray-600 text-sm font-medium">Created by Yang DH</div>
+                </div>
+            );
+        };
+
+        // ==========================================
+        // Main App Component
+        // ==========================================
+        const App = () => {
+            const [view, setView] = useState('intro'); 
+            const [isSubmitting, setIsSubmitting] = useState(false);
+            const [isAdminOpen, setIsAdminOpen] = useState(false);
+            const [systemAlert, setSystemAlert] = useState({ isOpen: false, title: '', message: '' });
+
+            const [sessionData, setSessionData] = useState({
+                minFreq: 99999, 
+                maxFreq: 0,     
+                quizScore: 0
+            });
+
+            const submitData = async (formData) => {
+                if (!GOOGLE_SCRIPT_URL) {
+                    setSystemAlert({
+                        isOpen: true,
+                        title: '설정 오류',
+                        message: '코드 상단에 GOOGLE_SCRIPT_URL이 설정되지 않았습니다. 우측 상단의 [⚙️ DB 연동 가이드]를 참고하여 설정해주세요.'
+                    });
+                    return;
+                }
+
+                setIsSubmitting(true);
+                
+                const payload = {
+                    timestamp: new Date().toLocaleString('ko-KR'),
+                    studentId: formData.studentId,
+                    studentName: formData.studentName,
+                    minFreq: sessionData.minFreq === 99999 ? 0 : sessionData.minFreq,
+                    maxFreq: sessionData.maxFreq,
+                    quizScore: Math.round(sessionData.quizScore),
+                    insight: formData.insight
+                };
+
+                try {
+                    await fetch(GOOGLE_SCRIPT_URL, {
+                        method: 'POST',
+                        mode: 'no-cors', 
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+                    setTimeout(() => {
+                        setIsSubmitting(false);
+                        setView('done');
+                    }, 1000);
+                } catch (error) {
+                    setIsSubmitting(false);
+                    setSystemAlert({
+                        isOpen: true,
+                        title: '전송 실패',
+                        message: '네트워크 오류가 발생했습니다. 잠시 후 다시 시도해주세요.'
+                    });
+                }
+            };
+
+            return (
+                <div className="relative w-full h-full flex flex-col bg-[url('data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0IiBoZWlnaHQ9IjQiPgo8cmVjdCB3aWR0aD0iNCIgaGVpZ2h0PSI0IiBmaWxsPSIjMDMwNzEyIj48L3JlY3Q+CjxyZWN0IHdpZHRoPSIxIiBoZWlnaHQ9IjEiIGZpbGw9IiMxYTI0MzMiPjwvcmVjdD4KPC9zdmc+')]">
+                    
+                    {/* 실험 뷰(시뮬레이션) 화면에서는 불필요한 설정 가이드 버튼 숨김 처리 */}
+                    {view !== 'simulation' && (
+                        <button 
+                            onClick={() => setIsAdminOpen(true)}
+                            className="fixed top-4 right-4 z-[60] px-3 py-2 bg-gray-900/80 border border-gray-700 rounded-lg text-sm text-gray-400 hover:text-white hover:bg-gray-800 transition-colors backdrop-blur-sm flex items-center gap-2"
+                        >
+                            <Icons.Settings /> <span className="hidden sm:inline">DB 연동 가이드</span>
+                        </button>
+                    )}
+
+                    {view === 'intro' && <IntroView setView={setView} />}
+                    {view === 'simulation' && <SimulationView setView={setView} sessionData={sessionData} setSessionData={setSessionData} />}
+                    {view === 'report' && <ReportView setView={setView} sessionData={sessionData} setSessionData={setSessionData} submitData={submitData} isSubmitting={isSubmitting} />}
+                    {view === 'done' && <DoneView setView={setView} />}
+
+                    <AdminModal isOpen={isAdminOpen} onClose={() => setIsAdminOpen(false)} />
+                    <CustomModal isOpen={systemAlert.isOpen} title={systemAlert.title} message={systemAlert.message} onClose={() => setSystemAlert({...systemAlert, isOpen: false})} />
+                    
+                    {isSubmitting && (
+                        <div className="fixed inset-0 z-[200] bg-black/80 backdrop-blur-md flex flex-col items-center justify-center">
+                            <div className="spinner mb-4"></div>
+                            <div className="text-white font-bold animate-pulse">데이터를 전송하고 있습니다...</div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
